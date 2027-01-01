@@ -416,6 +416,14 @@ jobs:
           print("outlined br x23 now routed through _nmb_pac_call_x23")
           PY
 
+      - name: Fetch the pinned Wi-Fi Linux, FreeBSD and supplicant sources
+        working-directory: UniXNU
+        run: |
+          set -euo pipefail
+          ./unixnu fetch -D ../device
+          test -f drivers/Ath12kWifi/tools/fetch-sources.py
+          python3 drivers/Ath12kWifi/tools/fetch-sources.py
+
       - name: Pre-stage the stock DTB in the resolved build tree
         run: |
           set -euo pipefail
