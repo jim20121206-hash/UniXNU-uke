@@ -356,13 +356,17 @@ jobs:
       - name: Stage signed root policies
         run: |
           set -euo pipefail
-          MANIFEST=$(find policies -type f -path '*/ipados-27.0.1-24A446/OS/manifest.bin' -print -quit)
-          test -n "$MANIFEST"
+          MANIFEST=$(find policies -type f -path '*/OS/manifest.bin' -print -quit)
+          if [ -z "$MANIFEST" ]; then
+            echo "no OS/manifest.bin in the policy artifact" >&2
+            find policies -maxdepth 4 -type f | head -50 >&2
+            exit 1
+          fi
           POLICY_DIR=$(dirname "$(dirname "$MANIFEST")")
           echo "policy directory: $POLICY_DIR"
           mkdir -p device/scripts/policies
           rm -rf device/scripts/policies/ipados-27.0.1-24A446
-          cp -a "$POLICY_DIR" device/scripts/policies/
+          cp -a "$POLICY_DIR" device/scripts/policies/ipados-27.0.1-24A446
           for comp in OS SystemOS; do
             for f in manifest.bin trusted-key.bin verification.json; do
               test -f "device/scripts/policies/ipados-27.0.1-24A446/$comp/$f"
