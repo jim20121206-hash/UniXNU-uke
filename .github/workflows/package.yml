@@ -551,16 +551,17 @@ jobs:
           UNIXNU_DTB: ${{ github.workspace }}/device/build/uke/uke.dtb
         run: |
           set -euo pipefail
-          ARGS=()
-          REUSE=()
+          UEFI="$(cd ../uefi-uke && pwd)"
           if [ -f ../runtime-reuse/data.dbr ]; then
-            REUSE+=(--data-ramdisk "$(cd ../runtime-reuse && pwd)/data.dbr")
-            REUSE+=(--gpu-addon "$(cd ../runtime-reuse && pwd)/appsync-addon.bin")
-            REUSE+=(--owner-trust-cache "$(cd ../runtime-reuse && pwd)/owner-trust.bundle")
+            scripts/package.sh --os 27 --uefi "$UEFI" \
+              --data-ramdisk "$(cd ../runtime-reuse && pwd)/data.dbr" \
+              --gpu-addon "$(cd ../runtime-reuse && pwd)/appsync-addon.bin" \
+              --owner-trust-cache "$(cd ../runtime-reuse && pwd)/owner-trust.bundle"
           elif [ "$INIT_DATA" = "true" ]; then
-            ARGS+=(--init-data)
+            scripts/package.sh --os 27 --uefi "$UEFI" --init-data
+          else
+            scripts/package.sh --os 27 --uefi "$UEFI"
           fi
-          scripts/package.sh --os 27 --uefi "$(cd ../uefi-uke && pwd)" "${ARGS[@]}" "${REUSE[@]}"
 
       - name: Build the paired vendor_boot image
         working-directory: UniXNU
