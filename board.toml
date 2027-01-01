@@ -182,9 +182,12 @@ sha256 = "b6df660d109504dbea5a266910b037a33d893a11c6de52f524a5fd112008c401"
 bytes = 80680
 sha256 = "435c7bac9a328b8a100df930b84b65b4d579e42be44785d0e60e3729291bb864"
 
+# The original hardware dump ZAP pin (12949928...) is not present in the public
+# HyperOS 2 or OS4.0.4 ROMs. Use the signed gen71100 ZAP from the official
+# HyperOS 2 global ROM; the SQE and GMU pins still match the original inputs.
 [gpu.firmware_pins."gen71100_zap.mbn"]
 bytes = 12088
-sha256 = "1294992888e8c7c7fcd8a6d0a672cc666eff3c95e666ce5840db7e03edcc500d"
+sha256 = "6e5fe4a84bb462477c7159fca1906fb1db1fded6adf47703140a3768b3e5dc12"
 
 # The kernel prelink input (tool, kernelcache sha, slide, early_security_init and roots) comes from
 # the `ipados-27.0.1-24A446` profile: the 24A446 kernelcache is an MH_FILESET with stripped symbols,
