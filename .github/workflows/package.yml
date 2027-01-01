@@ -375,6 +375,24 @@ jobs:
           cmp device/scripts/policies/ipados-27.0.1-24A446/OS/trusted-key.bin \
               device/scripts/policies/ipados-27.0.1-24A446/SystemOS/trusted-key.bin
 
+      - name: Point the translator pin at the public equivalent source commit
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path("UniXNU/scripts/data/gpu-metal-vulkan-inputs.json")
+          data = json.loads(path.read_text())
+          translator = data["translator"]
+          if translator["commit"] == "28b527f390dd1d74e9f58d1b92053a6bbc0fa8d4":
+              translator["mirror"] = "https://github.com/Allenwdk/metal2vulkan"
+              translator["commit"] = "47233355fd499eb12907aaea56d1d08729013619"
+              translator["branch"] = "main"
+              path.write_text(json.dumps(data, indent=2) + "\n")
+          print("translator pin:", translator["commit"], translator.get("mirror", ""))
+          PY
+
       - name: Package iPadOS 27
         working-directory: device
         env:
