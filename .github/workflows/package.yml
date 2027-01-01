@@ -265,6 +265,12 @@ jobs:
             exit 1
           fi
 
+      - name: Fetch pinned UniXNU sources and the SM7675 SoC layer
+        working-directory: UniXNU
+        run: |
+          set -euo pipefail
+          ./unixnu fetch -D ../device
+
       - name: Sign the original 24A446 OS and SystemOS root policies
         working-directory: UniXNU
         run: |
