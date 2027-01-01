@@ -393,6 +393,23 @@ jobs:
           print("translator pin:", translator["commit"], translator.get("mirror", ""))
           PY
 
+      - name: Allow the outlined x23 tail call in the Rust PAC rewrite
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("UniXNU/scripts/rust-pac-rewrite.py")
+          text = path.read_text()
+          old = "        if 'OUTLINED_FUNCTION_' in sym_name and 0 <= tracked <= 17:\n            return 'outlined_tail_call'\n"
+          new = old + "        if 'OUTLINED_FUNCTION_' in sym_name and reg == 23 and 0 <= tracked <= 29:\n            return 'outlined_tail_call_x23'\n"
+          if "return 'outlined_tail_call_x23'" not in text:
+              if old not in text:
+                  raise SystemExit("Rust PAC rewrite outlined tail-call rule not found")
+              path.write_text(text.replace(old, new, 1))
+          print("outlined br x23 now routed through _nmb_pac_call_x23")
+          PY
+
       - name: Package iPadOS 27
         working-directory: device
         env:
