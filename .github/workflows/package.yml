@@ -1,0 +1,338 @@
+name: package-ipados27
+
+# iPadOS 27.0.1 (24A446, arm64e) packaging for Xiaomi Pad 7 (uke, SM7675).
+#
+# firmware: stream the official Xiaomi OS4.0.4.0.XOZCNXM Recovery ROM, extract
+#   the public firmware blobs, retain the stock partitions, build the SSC OEM
+#   bundle, and extract the stock vendor_boot DTB.
+# package: sign the original 24A446 OS/SystemOS root policies with a fresh
+#   owner identity, let unixnu release build the kernel/payload/runtime from
+#   the pinned IPSW and sources, and pack the paired boot/vendor_boot images.
+#
+# Private inputs stay on the runner for the lifetime of the job; only the
+# resulting images and logs are uploaded as Actions artifacts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: "OS profile"
+        type: choice
+        options: ["27"]
+        default: "27"
+      init_data:
+        description: "Create a fresh first-install Data seed from the IPSW"
+        type: boolean
+        default: true
+      rom_url:
+        description: "Official Xiaomi Recovery ROM URL"
+        type: string
+        required: false
+        default: "https://cdnorg.d.miui.com/OS4.0.4.0.XOZCNXM/uke-ota_full-OS4.0.4.0.XOZCNXM-user-17.0-0f9e60cb21.zip"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-ipados27-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@v4
+        with:
+          path: device
+          submodules: recursive
+
+      - name: Install partition extraction tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq erofs-utils mtools e2fsprogs zstd
+
+      - name: Fetch Xiaomi firmware and keep the stock partitions
+        working-directory: device
+        env:
+          ROM_URL: ${{ inputs.rom_url }}
+        run: |
+          set -euo pipefail
+          python3 scripts/fetch-xiaomi-firmware.py \
+            --url "$ROM_URL" \
+            --partitions bluetooth,modem,vendor,odm,dsp,vendor_boot \
+            --out .cache/firmware \
+            --keep-images ../stock-images \
+            --strict-gpu-pins
+
+      - name: Keep stock vendor_boot for final packing
+        working-directory: device
+        run: |
+          set -euo pipefail
+          mkdir -p stock
+          cp ../stock-images/vendor_boot.img stock/vendor_boot.img
+          test "$(stat -c %s stock/vendor_boot.img)" = "100663296"
+
+      - name: Build the Uke SSC OEM bundle
+        working-directory: device
+        run: |
+          set -euo pipefail
+          python3 scripts/build-uke-ssc-oem.py \
+            --images ../stock-images \
+            --output-dir .cache/firmware/uke-ssc-oem-bundle-4.0.4 \
+            --dump-erofs "$(command -v dump.erofs)"
+          test -f .cache/firmware/uke-ssc-oem-bundle-4.0.4/uke-ssc-oem.bin
+
+      - name: Extract the stock vendor_boot DTB
+        working-directory: device
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib
+          import struct
+
+          data = pathlib.Path("../stock-images/vendor_boot.img").read_bytes()
+          assert data[:8] == b"VNDRBOOT", data[:8]
+          version, page = struct.unpack_from("<2I", data, 8)
+          assert (version, page) == (4, 4096), (version, page)
+          ramdisk_size = struct.unpack_from("<I", data, 24)[0]
+          dtb_size = struct.unpack_from("<I", data, 2100)[0]
+          dtb_start = (page + ramdisk_size + page - 1) // page * page
+          dtb = data[dtb_start : dtb_start + dtb_size]
+          assert len(dtb) == dtb_size and dtb[:4] == b"\xd0\x0d\xfe\xed", "invalid stock DTB"
+          out = pathlib.Path("build/uke/uke.dtb")
+          out.parent.mkdir(parents=True, exist_ok=True)
+          out.write_bytes(dtb)
+          print(f"extracted stock vendor_boot DTB {dtb_size} bytes")
+          PY
+          test -f build/uke/uke.dtb
+
+      - name: Verify firmware pins and reclaim partition images
+        working-directory: device
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import pathlib
+          import tomllib
+
+          board = tomllib.loads(pathlib.Path("board.toml").read_text())
+          video = board["video"]["firmware"]
+          path = pathlib.Path(video["path"])
+          assert path.is_file(), path
+          data = path.read_bytes()
+          assert len(data) == video["bytes"], (len(data), video["bytes"])
+          assert hashlib.sha256(data).hexdigest() == video["sha256"], "video firmware pin mismatch"
+          ssc = pathlib.Path(board["payload"]["ssc_assets"])
+          assert ssc.is_file(), ssc
+          digest = hashlib.sha256(ssc.read_bytes()).hexdigest()
+          assert digest == board["payload"]["ssc_assets_sha256"], "SSC bundle pin mismatch"
+          print("video firmware and SSC bundle pins verified")
+          PY
+          rm -rf ../stock-images
+
+      - name: Upload firmware inputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: uke-ipados27-inputs
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            device/.cache/firmware
+            device/build/uke/uke.dtb
+            device/stock/vendor_boot.img
+
+  package:
+    needs: firmware
+    runs-on: macos-26
+    timeout-minutes: 300
+
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@v4
+        with:
+          path: device
+          submodules: recursive
+
+      - name: Check out UniXNU
+        uses: actions/checkout@v4
+        with:
+          repository: Allenwdk/UniXNU
+          ref: main
+          path: UniXNU
+          submodules: recursive
+
+      - name: Check out the UEFI firmware
+        uses: actions/checkout@v4
+        with:
+          repository: Allenwdk/uefi-uke
+          path: uefi-uke
+          submodules: recursive
+
+      - name: Download firmware inputs
+        uses: actions/download-artifact@v4
+        with:
+          name: uke-ipados27-inputs
+          path: inputs
+
+      - name: Stage local inputs
+        run: |
+          set -euo pipefail
+          mkdir -p device/.cache/firmware device/build/uke device/stock
+          SSC=$(find inputs -type f -name uke-ssc-oem.bin -print -quit)
+          test -n "$SSC"
+          FW=$(dirname "$(dirname "$SSC")")
+          rsync -a "$FW"/ device/.cache/firmware/
+          DTB=$(find inputs -type f -name uke.dtb -print -quit)
+          VB=$(find inputs -type f -name vendor_boot.img -print -quit)
+          test -n "$DTB"
+          test -n "$VB"
+          cp "$DTB" device/build/uke/uke.dtb
+          cp "$VB" device/stock/vendor_boot.img
+          chmod +x device/scripts/package.sh
+          test -f device/.cache/firmware/uke-ssc-oem-bundle-4.0.4/uke-ssc-oem.bin
+          test -f device/.cache/firmware/uke-video-4.0.4/vpu30_2v.mbn
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install macOS build tools
+        run: |
+          set -euo pipefail
+          brew install dtc llvm lld cmake mtools glslang bison flex shaderc \
+            spirv-tools openssl@3 blacktop/tap/ipsw
+          {
+            echo "/opt/homebrew/opt/bison/bin"
+            echo "/opt/homebrew/opt/flex/bin"
+            echo "/opt/homebrew/opt/llvm/bin"
+            echo "/opt/homebrew/opt/lld/bin"
+            echo "/opt/homebrew/opt/openssl@3/bin"
+          } >> "$GITHUB_PATH"
+          export PATH="/opt/homebrew/opt/bison/bin:/opt/homebrew/opt/flex/bin:$PATH"
+          mkdir -p UniXNU/.cache/mesa-tools/bin
+          ln -sf /opt/homebrew/opt/bison/bin/bison UniXNU/.cache/mesa-tools/bin/bison
+          ln -sf /opt/homebrew/opt/flex/bin/flex UniXNU/.cache/mesa-tools/bin/flex
+          rustup component add rust-src || true
+          rustup target add aarch64-apple-ios || true
+          rustup toolchain install 1.98.0 --component rust-src 2>/dev/null || \
+            rustup toolchain link 1.98.0 "$(rustc --print sysroot)" || true
+          make -C uefi-uke/Mu_Basecore/BaseTools/Source/C/Common
+          make -C uefi-uke/Mu_Basecore/BaseTools/Source/C/TianoCompress
+          cp uefi-uke/Mu_Basecore/BaseTools/Source/C/bin/TianoCompress /opt/homebrew/bin/TianoCompress
+          chmod +x /opt/homebrew/bin/TianoCompress
+          ok=1
+          for t in clang xcodebuild make git ninja cmake dtc fdtget fdtput aea compression_tool \
+                   mformat mcopy ipsw glslangValidator glslc spirv-val bison flex cargo rustc TianoCompress openssl; do
+            command -v "$t" >/dev/null || { echo "missing tool: $t"; ok=0; }
+          done
+          for t in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy llvm-as; do
+            [ -f "/opt/homebrew/opt/llvm/bin/$t" ] || [ -f "/opt/homebrew/opt/lld/bin/$t" ] || { echo "missing tool: $t"; ok=0; }
+          done
+          [ "$ok" = 1 ]
+
+      - name: Check platform seed secret
+        env:
+          SEED: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+        run: |
+          if ! [[ "$SEED" =~ ^[0-9a-fA-F]{8}$ ]]; then
+            echo "Set repository secret UNIXNU_UNIQUE_CHIP_ID to the 8-hex-digit platform seed." >&2
+            exit 1
+          fi
+
+      - name: Sign the original 24A446 OS and SystemOS root policies
+        working-directory: UniXNU
+        run: |
+          set -euo pipefail
+          mkdir -p ../device/scripts/policies/ipados-27.0.1-24A446 ../device/.owner-host
+          for pair in "OS:OS" "SystemOS:Cryptex1,SystemOS"; do
+            POLICY_COMP="${pair%%:*}"
+            IPSW_COMP="${pair#*:}"
+            echo "== $POLICY_COMP ($IPSW_COMP) =="
+            ./unixnu ipsw fetch "$IPSW_COMP" -D ../device | tee "/tmp/ipsw-$POLICY_COMP.txt"
+            IMG=$(tail -1 "/tmp/ipsw-$POLICY_COMP.txt")
+            case "$IMG" in
+              *.aea)
+                PLAIN=$(PYTHONPATH=scripts python3 -c 'import pathlib,sys; from unixnu.ipsw import decrypt_aea; print(decrypt_aea(pathlib.Path(sys.argv[1])))' "$IMG" | tail -1)
+                rm -f "$IMG"
+                IMG="$PLAIN"
+                ;;
+            esac
+            test -f "$IMG"
+            df -h / | tail -1
+            python3 ../device/scripts/make-root-policy-27.py \
+              --component "$POLICY_COMP" \
+              --image "$IMG" \
+              --profile profiles/os/ipados-27.0.1-24A446/profile.toml \
+              --verified-root kits/VerifiedRoot \
+              --host ../device/.owner-host \
+              --output "../device/scripts/policies/ipados-27.0.1-24A446/$POLICY_COMP"
+            rm -f "$IMG"
+            df -h / | tail -1
+          done
+          KEY=../device/scripts/policies/ipados-27.0.1-24A446
+          cmp "$KEY/OS/trusted-key.bin" "$KEY/SystemOS/trusted-key.bin"
+          test "$(stat -f%z "$KEY/OS/trusted-key.bin")" = "395"
+          for comp in OS SystemOS; do
+            for f in manifest.bin trusted-key.bin verification.json; do
+              test -f "$KEY/$comp/$f" || { echo "missing policy input: $comp/$f" >&2; exit 1; }
+            done
+          done
+          echo "OS and SystemOS root policies share the same owner anchor"
+
+      - name: Package iPadOS 27
+        working-directory: device
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+          INIT_DATA: ${{ inputs.init_data }}
+        run: |
+          set -euo pipefail
+          ARGS=()
+          if [ "$INIT_DATA" = "true" ]; then ARGS+=(--init-data); fi
+          scripts/package.sh --os 27 --uefi "$(cd ../uefi-uke && pwd)" "${ARGS[@]}"
+
+      - name: Build the paired vendor_boot image
+        working-directory: UniXNU
+        run: |
+          set -euo pipefail
+          WORK=out/uke/ipados-27.0.1-24A446/uke_ipados27
+          test -f "$WORK/boot/boot.img"
+          test -f "$WORK/payload/payload.img"
+          ./unixnu vendor_boot -D ../device \
+            --stock ../device/stock/vendor_boot.img \
+            --ramdisk "$WORK/payload/payload.img" \
+            -o "$WORK/boot/vendor_boot.img"
+          size=$(stat -f%z "$WORK/boot/vendor_boot.img")
+          echo "vendor_boot.img size=$size (limit 100663296)"
+          test "$size" -le 100663296
+          ls -lh "$WORK/boot/boot.img" "$WORK/boot/vendor_boot.img" "$WORK/payload/payload.img" "$WORK/kernel/kernel.macho"
+
+      - name: Upload iPadOS 27 images and manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: images-ipados27
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/boot/boot.img
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/boot/vendor_boot.img
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/payload/payload.img
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/kernel/kernel.macho
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/package.manifest.json
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/runtime/data.dbr
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/runtime/generated.json
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-logs-ipados27
+          retention-days: 3
+          if-no-files-found: ignore
+          path: |
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/logs
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/runtime

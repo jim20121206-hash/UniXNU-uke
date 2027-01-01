@@ -1,9 +1,16 @@
 # Board description of the Xiaomi Pad 7 (uke, SM7675), read by the unixnu build driver.
 schema_version = 2
 
-# Uke prepares signed runtime assets explicitly, reusing its preserved Data seed.
+# Build the runtime inputs from the pinned IPSW and the selected sources.
 [payload.runtime]
-enabled = false
+enabled = true
+tool = "scripts/build-boot-runtime.py"
+target = "ios27"
+build = "24A446"
+data_gib = 16
+skip_setup = true
+trust_components = ["StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppTrustCache"]
+wallpapers = ["ipados27", "ipados27-floating"]
 # Prepared explicitly by scripts/build-appsync-runtime.py on Linux.
 appsync = true
 
@@ -18,6 +25,14 @@ soc_source = "sm7675"
 os_profile = "ipados-27.0.1-24A446"
 description = "Xiaomi Pad 7"
 kit = "uke"                      # the package/ of this repository appears as kits/uke in the build tree
+
+[package]
+unixnu = "../UniXNU"
+boot_partition_bytes = 100663296
+
+[package.defconfig]
+"ipados-27.0.1-24A446" = "uke_ipados27_defconfig"
+"27" = "uke_ipados27_defconfig"
 
 # iPadOS 27 GPU integration: the shared platform, kernel and
 # keystore pieces only. Storage, display, input and GPU join as their iPadOS 27
@@ -400,6 +415,9 @@ unique_chip_id = "required"          # the platform seed is not stored in any re
 # Image parameters come from the Mu-Silicium device config; [bootimg.image] would override them.
 
 # The stock ABL powers the panel off when the device tree has no splash region, so add it.
+[bootimg]
+dtb = "build/uke/uke.dtb"
+
 [bootimg.image]
 header_version = 4
 base           = 0x00000000
