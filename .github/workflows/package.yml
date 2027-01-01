@@ -424,6 +424,40 @@ jobs:
           test -f drivers/Ath12kWifi/tools/fetch-sources.py
           python3 drivers/Ath12kWifi/tools/fetch-sources.py
 
+      - name: Gate vendor-only UEFI raw files for clean firmware builds
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          raw = Path("uefi-uke/Platforms/Xiaomi/ukePkg/Include/RAW.inc")
+          text = raw.read_text()
+          old = "  FILE FREEFORM = A1E235DE-E825-4591-9623-C43175811826 {\n    SECTION UI = \"SecParti.cfg\"\n    SECTION RAW = Binaries/uke/RawFiles/SecParti.cfg\n  }\n"
+          gated = "!if $(UKE_VENDOR_HW) == 1\n" + old + "!endif\n"
+          if gated not in text:
+              if old not in text:
+                  raise SystemExit("SecParti.cfg raw block not found")
+              raw.write_text(text.replace(old, gated, 1))
+          print("UEFI: SecParti.cfg is gated on UKE_VENDOR_HW")
+          PY
+
+      - name: Keep the UEFI payload out of boot.img (vendor_boot carries it)
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("UniXNU/scripts/unixnu/cli.py")
+          text = path.read_text()
+          old = "    args.fd = args.ramdisk = args.output = None\n"
+          new = "    args.fd = args.output = None\n    args.ramdisk = ctx.board.get('bootimg', {}).get('ramdisk')\n"
+          if new not in text:
+              if old not in text:
+                  raise SystemExit("cmd_release pack initialization not found")
+              path.write_text(text.replace(old, new, 1))
+          print("release pack: bootimg.ramdisk from board.toml")
+          PY
+
       - name: Pre-stage the stock DTB in the resolved build tree
         run: |
           set -euo pipefail
