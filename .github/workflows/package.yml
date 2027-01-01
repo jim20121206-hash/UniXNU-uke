@@ -66,20 +66,41 @@ jobs:
             --out .cache/firmware \
             --keep-images ../stock-images
 
-      - name: Fetch the pinned gen71100 firmware from the earlier HyperOS 2 ROM
+      - name: Fetch the pinned gen71100 firmware from the earlier HyperOS 2 ROMs
         working-directory: device
         run: |
           set -euo pipefail
-          python3 scripts/fetch-xiaomi-firmware.py \
-            --rom global \
-            --partitions vendor,odm \
-            --out .cache/firmware-hyperos2 \
-            --strict-gpu-pins
-          for f in gen71100_sqe.fw gen71100_gmu.bin gen71100_zap.mbn; do
-            test -f ".cache/firmware-hyperos2/uke-gpu/$f"
-            cp ".cache/firmware-hyperos2/uke-gpu/$f" ".cache/firmware/uke-gpu/$f"
+          for rom in global cn; do
+            rm -rf ".cache/firmware-$rom"
+            python3 scripts/fetch-xiaomi-firmware.py \
+              --rom "$rom" \
+              --partitions vendor,odm \
+              --out ".cache/firmware-$rom"
           done
-          rm -rf .cache/firmware-hyperos2
+          python3 - <<'PY'
+          import hashlib
+          import pathlib
+          import tomllib
+
+          board = tomllib.loads(pathlib.Path("board.toml").read_text())
+          dest = pathlib.Path(".cache/firmware/uke-gpu")
+          for name, spec in board["gpu"]["firmware_pins"].items():
+              chosen = None
+              for rom in ("global", "cn"):
+                  path = pathlib.Path(f".cache/firmware-{rom}/uke-gpu") / name
+                  if not path.is_file():
+                      continue
+                  data = path.read_bytes()
+                  if len(data) == spec["bytes"] and hashlib.sha256(data).hexdigest() == spec["sha256"]:
+                      chosen = (rom, data)
+                      break
+              if chosen is None:
+                  raise SystemExit(f"no official HyperOS 2 ROM matches pinned {name}")
+              dest.mkdir(parents=True, exist_ok=True)
+              dest.joinpath(name).write_bytes(chosen[1])
+              print(f"{name}: pinned bytes from the {chosen[0]} HyperOS 2 ROM")
+          PY
+          rm -rf .cache/firmware-global .cache/firmware-cn
 
       - name: Keep stock vendor_boot for final packing
         working-directory: device
