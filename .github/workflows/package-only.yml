@@ -198,12 +198,21 @@ jobs:
           print("outlined br x23 now routed through _nmb_pac_call_x23")
           PY
 
+      - name: Pre-stage the stock DTB in the resolved build tree
+        run: |
+          set -euo pipefail
+          TREE=UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/tree
+          mkdir -p "$TREE/build/uke"
+          cp device/build/uke/uke.dtb "$TREE/build/uke/uke.dtb"
+          test -f "$TREE/build/uke/uke.dtb"
+
       - name: Package iPadOS 27
         working-directory: device
         env:
           UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
           GITHUB_TOKEN: ${{ github.token }}
           INIT_DATA: ${{ inputs.init_data }}
+          UNIXNU_DTB: ${{ github.workspace }}/device/build/uke/uke.dtb
         run: |
           set -euo pipefail
           ARGS=()
