@@ -216,13 +216,6 @@ jobs:
             echo "== $POLICY_COMP ($IPSW_COMP) =="
             ./unixnu ipsw fetch "$IPSW_COMP" -D ../device | tee "/tmp/ipsw-$POLICY_COMP.txt"
             IMG=$(tail -1 "/tmp/ipsw-$POLICY_COMP.txt")
-            case "$IMG" in
-              *.aea)
-                PLAIN=$(PYTHONPATH=scripts python3 -c 'import pathlib,sys; from unixnu.ipsw import decrypt_aea; print(decrypt_aea(pathlib.Path(sys.argv[1])))' "$IMG" | tail -1)
-                rm -f "$IMG"
-                IMG="$PLAIN"
-                ;;
-            esac
             test -f "$IMG"
             df -h / | tail -1
             python3 ../device/scripts/make-root-policy-27.py \
