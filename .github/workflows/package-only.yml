@@ -323,6 +323,16 @@ jobs:
           cp device/build/uke/uke.dtb "$TREE/build/uke/uke.dtb"
           test -f "$TREE/build/uke/uke.dtb"
 
+      - name: Stage the pinned Apple fileset reference for prelink
+        run: |
+          set -euo pipefail
+          TREE=UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/tree
+          REF=refer/apple-fileset-reference/2f9eabe43241bb9b64d367151d79d660e81e3ec7fee8399c3f37a0f5ba3b5aa8.macho
+          test -f "device/$REF"
+          mkdir -p "$TREE/$(dirname "$REF")"
+          cp "device/$REF" "$TREE/$REF"
+          test "$(shasum -a 256 "$TREE/$REF" | awk '{print $1}')" = "47f562ab7dfe3bac17780526dfea853eb17de7c9439bc32b4e7ea5b69f7097fb"
+
       - name: Package iPadOS 27
         working-directory: device
         env:
