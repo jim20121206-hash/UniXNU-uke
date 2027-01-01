@@ -20,6 +20,11 @@ on:
         type: choice
         options: ["27"]
         default: "27"
+      runner:
+        description: "macOS runner label"
+        type: choice
+        options: ["macos-latest", "macos-26"]
+        default: "macos-latest"
       init_data:
         description: "Create a fresh first-install Data seed from the IPSW"
         type: boolean
@@ -250,7 +255,7 @@ jobs:
 
   package:
     needs: [firmware, policies]
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     timeout-minutes: 300
 
     steps:
@@ -309,32 +314,33 @@ jobs:
           set -euo pipefail
           brew install dtc llvm lld cmake mtools glslang bison flex shaderc \
             spirv-tools openssl@3 blacktop/tap/ipsw
+          BREW=$(brew --prefix)
           {
-            echo "/opt/homebrew/opt/bison/bin"
-            echo "/opt/homebrew/opt/flex/bin"
-            echo "/opt/homebrew/opt/llvm/bin"
-            echo "/opt/homebrew/opt/lld/bin"
-            echo "/opt/homebrew/opt/openssl@3/bin"
+            echo "$BREW/opt/bison/bin"
+            echo "$BREW/opt/flex/bin"
+            echo "$BREW/opt/llvm/bin"
+            echo "$BREW/opt/lld/bin"
+            echo "$BREW/opt/openssl@3/bin"
           } >> "$GITHUB_PATH"
-          export PATH="/opt/homebrew/opt/bison/bin:/opt/homebrew/opt/flex/bin:$PATH"
+          export PATH="$BREW/opt/bison/bin:$BREW/opt/flex/bin:$PATH"
           mkdir -p UniXNU/.cache/mesa-tools/bin
-          ln -sf /opt/homebrew/opt/bison/bin/bison UniXNU/.cache/mesa-tools/bin/bison
-          ln -sf /opt/homebrew/opt/flex/bin/flex UniXNU/.cache/mesa-tools/bin/flex
+          ln -sf "$BREW/opt/bison/bin/bison" UniXNU/.cache/mesa-tools/bin/bison
+          ln -sf "$BREW/opt/flex/bin/flex" UniXNU/.cache/mesa-tools/bin/flex
           rustup component add rust-src || true
           rustup target add aarch64-apple-ios || true
           rustup toolchain install 1.98.0 --component rust-src 2>/dev/null || \
             rustup toolchain link 1.98.0 "$(rustc --print sysroot)" || true
           make -C uefi-uke/Mu_Basecore/BaseTools/Source/C/Common
           make -C uefi-uke/Mu_Basecore/BaseTools/Source/C/TianoCompress
-          cp uefi-uke/Mu_Basecore/BaseTools/Source/C/bin/TianoCompress /opt/homebrew/bin/TianoCompress
-          chmod +x /opt/homebrew/bin/TianoCompress
+          cp uefi-uke/Mu_Basecore/BaseTools/Source/C/bin/TianoCompress "$BREW/bin/TianoCompress"
+          chmod +x "$BREW/bin/TianoCompress"
           ok=1
           for t in clang xcodebuild make git ninja cmake dtc fdtget fdtput aea compression_tool \
                    mformat mcopy ipsw glslangValidator glslc spirv-val bison flex cargo rustc TianoCompress openssl; do
             command -v "$t" >/dev/null || { echo "missing tool: $t"; ok=0; }
           done
           for t in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy llvm-as; do
-            [ -f "/opt/homebrew/opt/llvm/bin/$t" ] || [ -f "/opt/homebrew/opt/lld/bin/$t" ] || { echo "missing tool: $t"; ok=0; }
+            [ -f "$BREW/opt/llvm/bin/$t" ] || [ -f "$BREW/opt/lld/bin/$t" ] || { echo "missing tool: $t"; ok=0; }
           done
           [ "$ok" = 1 ]
 
