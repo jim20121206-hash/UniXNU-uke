@@ -64,8 +64,22 @@ jobs:
             --url "$ROM_URL" \
             --partitions bluetooth,modem,vendor,odm,dsp,vendor_boot \
             --out .cache/firmware \
-            --keep-images ../stock-images \
+            --keep-images ../stock-images
+
+      - name: Fetch the pinned gen71100 firmware from the earlier HyperOS 2 ROM
+        working-directory: device
+        run: |
+          set -euo pipefail
+          python3 scripts/fetch-xiaomi-firmware.py \
+            --rom global \
+            --partitions vendor,odm \
+            --out .cache/firmware-hyperos2 \
             --strict-gpu-pins
+          for f in gen71100_sqe.fw gen71100_gmu.bin gen71100_zap.mbn; do
+            test -f ".cache/firmware-hyperos2/uke-gpu/$f"
+            cp ".cache/firmware-hyperos2/uke-gpu/$f" ".cache/firmware/uke-gpu/$f"
+          done
+          rm -rf .cache/firmware-hyperos2
 
       - name: Keep stock vendor_boot for final packing
         working-directory: device
@@ -119,6 +133,12 @@ jobs:
           import tomllib
 
           board = tomllib.loads(pathlib.Path("board.toml").read_text())
+          for name, spec in board["gpu"]["firmware_pins"].items():
+              path = pathlib.Path(".cache/firmware/uke-gpu") / name
+              assert path.is_file(), path
+              data = path.read_bytes()
+              assert len(data) == spec["bytes"], (name, len(data), spec["bytes"])
+              assert hashlib.sha256(data).hexdigest() == spec["sha256"], f"GPU pin mismatch: {name}"
           video = board["video"]["firmware"]
           path = pathlib.Path(video["path"])
           assert path.is_file(), path
