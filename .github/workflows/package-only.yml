@@ -1,0 +1,253 @@
+name: package-ipados27-only
+
+# Runs only the macOS packaging job using the firmware and signed root-policy
+# artifacts produced by an earlier package-ipados27 run. Artifacts are retained
+# for 7 days. Use this to iterate on packaging without repeating the Linux jobs.
+
+on:
+  workflow_dispatch:
+    inputs:
+      inputs_run_id:
+        description: "Run ID holding uke-ipados27-inputs and uke-ipados27-policies"
+        type: string
+        required: true
+        default: "53114924911"
+      runner:
+        description: "macOS runner label"
+        type: choice
+        options: ["macos-26", "macos-latest"]
+        default: "macos-26"
+      init_data:
+        description: "Create a fresh first-install Data seed from the IPSW"
+        type: boolean
+        default: true
+      os:
+        description: "OS profile"
+        type: choice
+        options: ["27"]
+        default: "27"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  package:
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    timeout-minutes: 300
+
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@v4
+        with:
+          path: device
+          submodules: recursive
+
+      - name: Check out UniXNU
+        uses: actions/checkout@v4
+        with:
+          repository: Allenwdk/UniXNU
+          ref: main
+          path: UniXNU
+          submodules: recursive
+
+      - name: Check out the UEFI firmware
+        uses: actions/checkout@v4
+        with:
+          repository: Allenwdk/uefi-uke
+          path: uefi-uke
+          submodules: recursive
+
+      - name: Download firmware inputs from the prepared run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh run download "${{ inputs.inputs_run_id }}" -n uke-ipados27-inputs -D inputs
+
+      - name: Stage local inputs
+        run: |
+          set -euo pipefail
+          mkdir -p device/.cache/firmware device/build/uke device/stock
+          SSC=$(find inputs -type f -name uke-ssc-oem.bin -print -quit)
+          test -n "$SSC"
+          FW=$(dirname "$(dirname "$SSC")")
+          rsync -a "$FW"/ device/.cache/firmware/
+          DTB=$(find inputs -type f -name uke.dtb -print -quit)
+          VB=$(find inputs -type f -name vendor_boot.img -print -quit)
+          test -n "$DTB"
+          test -n "$VB"
+          cp "$DTB" device/build/uke/uke.dtb
+          cp "$VB" device/stock/vendor_boot.img
+          chmod +x device/scripts/package.sh
+          test -f device/.cache/firmware/uke-ssc-oem-bundle-4.0.4/uke-ssc-oem.bin
+          test -f device/.cache/firmware/uke-video-4.0.4/vpu30_2v.mbn
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install macOS build tools
+        run: |
+          set -euo pipefail
+          brew install dtc llvm lld cmake mtools glslang bison flex shaderc \
+            spirv-tools openssl@3 blacktop/tap/ipsw
+          BREW=$(brew --prefix)
+          {
+            echo "$BREW/opt/bison/bin"
+            echo "$BREW/opt/flex/bin"
+            echo "$BREW/opt/llvm/bin"
+            echo "$BREW/opt/lld/bin"
+            echo "$BREW/opt/openssl@3/bin"
+          } >> "$GITHUB_PATH"
+          export PATH="$BREW/opt/bison/bin:$BREW/opt/flex/bin:$PATH"
+          mkdir -p UniXNU/.cache/mesa-tools/bin
+          ln -sf "$BREW/opt/bison/bin/bison" UniXNU/.cache/mesa-tools/bin/bison
+          ln -sf "$BREW/opt/flex/bin/flex" UniXNU/.cache/mesa-tools/bin/flex
+          rustup component add rust-src || true
+          rustup target add aarch64-apple-ios || true
+          rustup toolchain install 1.98.0 --component rust-src 2>/dev/null || \
+            rustup toolchain link 1.98.0 "$(rustc --print sysroot)" || true
+          make -C uefi-uke/Mu_Basecore/BaseTools/Source/C/Common
+          make -C uefi-uke/Mu_Basecore/BaseTools/Source/C/TianoCompress
+          cp uefi-uke/Mu_Basecore/BaseTools/Source/C/bin/TianoCompress "$BREW/bin/TianoCompress"
+          chmod +x "$BREW/bin/TianoCompress"
+          ok=1
+          for t in clang xcodebuild make git ninja cmake dtc fdtget fdtput aea compression_tool \
+                   mformat mcopy ipsw glslangValidator glslc spirv-val bison flex cargo rustc TianoCompress openssl; do
+            command -v "$t" >/dev/null || { echo "missing tool: $t"; ok=0; }
+          done
+          for t in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy llvm-as; do
+            [ -f "$BREW/opt/llvm/bin/$t" ] || [ -f "$BREW/opt/lld/bin/$t" ] || { echo "missing tool: $t"; ok=0; }
+          done
+          [ "$ok" = 1 ]
+
+      - name: Check platform seed secret
+        env:
+          SEED: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+        run: |
+          if ! [[ "$SEED" =~ ^[0-9a-fA-F]{8}$ ]]; then
+            echo "Set repository secret UNIXNU_UNIQUE_CHIP_ID to the 8-hex-digit platform seed." >&2
+            exit 1
+          fi
+
+      - name: Download signed root policies from the prepared run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh run download "${{ inputs.inputs_run_id }}" -n uke-ipados27-policies -D policies
+
+      - name: Stage signed root policies
+        run: |
+          set -euo pipefail
+          MANIFEST=$(find policies -type f -path '*/OS/manifest.bin' -print -quit)
+          if [ -z "$MANIFEST" ]; then
+            echo "no OS/manifest.bin in the policy artifact" >&2
+            find policies -maxdepth 4 -type f | head -50 >&2
+            exit 1
+          fi
+          POLICY_DIR=$(dirname "$(dirname "$MANIFEST")")
+          echo "policy directory: $POLICY_DIR"
+          mkdir -p device/scripts/policies
+          rm -rf device/scripts/policies/ipados-27.0.1-24A446
+          cp -a "$POLICY_DIR" device/scripts/policies/ipados-27.0.1-24A446
+          for comp in OS SystemOS; do
+            for f in manifest.bin trusted-key.bin verification.json; do
+              test -f "device/scripts/policies/ipados-27.0.1-24A446/$comp/$f"
+            done
+          done
+          cmp device/scripts/policies/ipados-27.0.1-24A446/OS/trusted-key.bin \
+              device/scripts/policies/ipados-27.0.1-24A446/SystemOS/trusted-key.bin
+
+      - name: Point the translator pin at the public equivalent source commit
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path("UniXNU/scripts/data/gpu-metal-vulkan-inputs.json")
+          data = json.loads(path.read_text())
+          translator = data["translator"]
+          if translator["commit"] == "28b527f390dd1d74e9f58d1b92053a6bbc0fa8d4":
+              translator["mirror"] = "https://github.com/Allenwdk/metal2vulkan"
+              translator["commit"] = "47233355fd499eb12907aaea56d1d08729013619"
+              translator["branch"] = "main"
+              path.write_text(json.dumps(data, indent=2) + "\n")
+          print("translator pin:", translator["commit"], translator.get("mirror", ""))
+          PY
+
+      - name: Allow the outlined x23 tail call in the Rust PAC rewrite
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("UniXNU/scripts/rust-pac-rewrite.py")
+          text = path.read_text()
+          old = "        if 'OUTLINED_FUNCTION_' in sym_name and 0 <= tracked <= 17:\n            return 'outlined_tail_call'\n"
+          new = old + "        if 'OUTLINED_FUNCTION_' in sym_name and reg == 23 and 0 <= tracked <= 29:\n            return 'outlined_tail_call_x23'\n"
+          if "return 'outlined_tail_call_x23'" not in text:
+              if old not in text:
+                  raise SystemExit("Rust PAC rewrite outlined tail-call rule not found")
+              path.write_text(text.replace(old, new, 1))
+          print("outlined br x23 now routed through _nmb_pac_call_x23")
+          PY
+
+      - name: Package iPadOS 27
+        working-directory: device
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+          INIT_DATA: ${{ inputs.init_data }}
+        run: |
+          set -euo pipefail
+          ARGS=()
+          if [ "$INIT_DATA" = "true" ]; then ARGS+=(--init-data); fi
+          scripts/package.sh --os 27 --uefi "$(cd ../uefi-uke && pwd)" "${ARGS[@]}"
+
+      - name: Build the paired vendor_boot image
+        working-directory: UniXNU
+        run: |
+          set -euo pipefail
+          WORK=out/uke/ipados-27.0.1-24A446/uke_ipados27
+          test -f "$WORK/boot/boot.img"
+          test -f "$WORK/payload/payload.img"
+          ./unixnu vendor_boot -D ../device \
+            --stock ../device/stock/vendor_boot.img \
+            --ramdisk "$WORK/payload/payload.img" \
+            -o "$WORK/boot/vendor_boot.img"
+          size=$(stat -f%z "$WORK/boot/vendor_boot.img")
+          echo "vendor_boot.img size=$size (limit 100663296)"
+          test "$size" -le 100663296
+          ls -lh "$WORK/boot/boot.img" "$WORK/boot/vendor_boot.img" "$WORK/payload/payload.img" "$WORK/kernel/kernel.macho"
+
+      - name: Upload iPadOS 27 images and manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: images-ipados27
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/boot/boot.img
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/boot/vendor_boot.img
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/payload/payload.img
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/kernel/kernel.macho
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/package.manifest.json
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/runtime/data.dbr
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/runtime/generated.json
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-logs-ipados27
+          retention-days: 3
+          if-no-files-found: ignore
+          path: |
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/logs
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/runtime
