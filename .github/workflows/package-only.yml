@@ -97,8 +97,19 @@ jobs:
       - name: Install macOS build tools
         run: |
           set -euo pipefail
-          brew install dtc llvm lld cmake mtools glslang bison flex shaderc \
-            spirv-tools openssl@3 blacktop/tap/ipsw
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          export HOMEBREW_NO_INSTALL_CLEANUP=1
+          export HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+          if [ "$(uname -m)" = "arm64" ]; then
+            brew install --force-bottle llvm lld glslang shaderc spirv-tools
+          else
+            brew install llvm lld glslang shaderc spirv-tools
+          fi
+          BREW_PACKAGES=(dtc mtools bison flex openssl@3 blacktop/tap/ipsw)
+          if ! command -v cmake >/dev/null 2>&1; then
+            BREW_PACKAGES+=(cmake)
+          fi
+          brew install "${BREW_PACKAGES[@]}"
           BREW=$(brew --prefix)
           {
             echo "$BREW/opt/bison/bin"
