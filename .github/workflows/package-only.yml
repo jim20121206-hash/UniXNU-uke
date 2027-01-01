@@ -21,6 +21,11 @@ on:
         description: "Create a fresh first-install Data seed from the IPSW"
         type: boolean
         default: true
+      runtime_run_id:
+        description: "Optional run ID holding package-logs-ipados27 runtime outputs to reuse"
+        type: string
+        required: false
+        default: ""
       os:
         description: "OS profile"
         type: choice
@@ -163,6 +168,39 @@ jobs:
           cmp device/scripts/policies/ipados-27.0.1-24A446/OS/trusted-key.bin \
               device/scripts/policies/ipados-27.0.1-24A446/SystemOS/trusted-key.bin
 
+      - name: Reuse the runtime built by an earlier run
+        if: ${{ inputs.runtime_run_id != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          rm -rf runtime-artifact runtime-reuse
+          mkdir -p runtime-artifact runtime-reuse
+          gh run download "${{ inputs.runtime_run_id }}" -n package-logs-ipados27 -D runtime-artifact
+          INPUTS=$(find runtime-artifact -type f -path '*/runtime/inputs.json' -print -quit)
+          test -n "$INPUTS"
+          RDIR=$(dirname "$INPUTS")
+          cp "$RDIR/data.dbr" runtime-reuse/data.dbr
+          cp "$RDIR/appsync-addon.bin" runtime-reuse/appsync-addon.bin
+          cp "$RDIR/owner-trust.bundle" runtime-reuse/owner-trust.bundle
+          python3 - "$RDIR" <<'PY'
+          import hashlib
+          import json
+          import pathlib
+          import sys
+
+          rdir = pathlib.Path(sys.argv[1])
+          report = json.loads((rdir / "inputs.json").read_text())
+          files = {"data_ramdisk": "data.dbr", "trust_cache": "owner-trust.bundle", "gpu_addon": "appsync-addon.bin"}
+          for key, name in files.items():
+              actual = hashlib.sha256((rdir / name).read_bytes()).hexdigest()
+              expected = report["inputs"][key]["sha256"]
+              if actual != expected:
+                  raise SystemExit(f"{name}: runtime hash mismatch")
+          print("reusing runtime Data UUID", report["data_volume_uuid"])
+          PY
+
       - name: Point the translator pin at the public equivalent source commit
         run: |
           set -euo pipefail
@@ -258,8 +296,15 @@ jobs:
         run: |
           set -euo pipefail
           ARGS=()
-          if [ "$INIT_DATA" = "true" ]; then ARGS+=(--init-data); fi
-          scripts/package.sh --os 27 --uefi "$(cd ../uefi-uke && pwd)" "${ARGS[@]}"
+          REUSE=()
+          if [ -f ../runtime-reuse/data.dbr ]; then
+            REUSE+=(--data-ramdisk "$(cd ../runtime-reuse && pwd)/data.dbr")
+            REUSE+=(--gpu-addon "$(cd ../runtime-reuse && pwd)/appsync-addon.bin")
+            REUSE+=(--owner-trust-cache "$(cd ../runtime-reuse && pwd)/owner-trust.bundle")
+          elif [ "$INIT_DATA" = "true" ]; then
+            ARGS+=(--init-data)
+          fi
+          scripts/package.sh --os 27 --uefi "$(cd ../uefi-uke && pwd)" "${ARGS[@]}" "${REUSE[@]}"
 
       - name: Build the paired vendor_boot image
         working-directory: UniXNU
@@ -267,15 +312,15 @@ jobs:
           set -euo pipefail
           WORK=out/uke/ipados-27.0.1-24A446/uke_ipados27
           test -f "$WORK/boot/boot.img"
-          test -f "$WORK/payload/payload.img"
+          test -f "$WORK/payload/payload.uefi"
           ./unixnu vendor_boot -D ../device \
             --stock ../device/stock/vendor_boot.img \
-            --ramdisk "$WORK/payload/payload.img" \
+            --ramdisk "$WORK/payload/payload.uefi" \
             -o "$WORK/boot/vendor_boot.img"
           size=$(stat -f%z "$WORK/boot/vendor_boot.img")
           echo "vendor_boot.img size=$size (limit 100663296)"
           test "$size" -le 100663296
-          ls -lh "$WORK/boot/boot.img" "$WORK/boot/vendor_boot.img" "$WORK/payload/payload.img" "$WORK/kernel/kernel.macho"
+          ls -lh "$WORK/boot/boot.img" "$WORK/boot/vendor_boot.img" "$WORK/payload/payload.uefi" "$WORK/kernel/kernel.macho"
 
       - name: Upload iPadOS 27 images and manifest
         uses: actions/upload-artifact@v4
@@ -287,10 +332,9 @@ jobs:
             UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/boot/boot.img
             UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/boot/vendor_boot.img
             UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/payload/payload.img
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/payload/payload.uefi
             UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/kernel/kernel.macho
             UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/package.manifest.json
-            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/runtime/data.dbr
-            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/runtime/generated.json
 
       - name: Upload build logs on failure
         if: failure()
