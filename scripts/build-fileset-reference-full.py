@@ -156,6 +156,32 @@ def capture_native_make(root, env):
     return [captured['make'], *captured['args']]
 
 
+OWNER_INSTRUMENT = re.compile(r'-DXNU_OWNER_[A-Za-z0-9_]+(?:=[^\s]*)?')
+
+
+def without_owner_instruments(args):
+    """Drop the port's development-only owner instruments from the comparison build.
+
+    The native kernel is DEVELOPMENT and keeps them.  Their patches explicitly
+    refuse a RELEASE or DEBUG build with #error, and the code they add is not
+    part of Apple's kernel, so the symbol-bearing comparison build excludes
+    them while every other native feature flag stays identical.
+    """
+    cleaned = []
+    for argument in args:
+        if '_CFLAGS_ADD=' in argument or '_SFLAGS_ADD=' in argument:
+            name, value = argument.split('=', 1)
+            value = OWNER_INSTRUMENT.sub('', value)
+            value = re.sub(r'\s*-include\s+\S*owner-data-volume\.h', '', value)
+            value = re.sub(r'[ \t]{2,}', ' ', value).strip()
+            argument = name + '=' + value
+        elif argument.startswith('CFLAGS_EXTRA='):
+            value = OWNER_INSTRUMENT.sub('', argument.split('=', 1)[1])
+            argument = 'CFLAGS_EXTRA=' + re.sub(r'[ \t]{2,}', ' ', value).strip()
+        cleaned.append(argument)
+    return cleaned
+
+
 def reference_arguments(native_argv, source, output, mode, ios):
     args = list(native_argv)
     seen = set()
@@ -164,7 +190,7 @@ def reference_arguments(native_argv, source, output, mode, ios):
             args[index] = 'KERNEL_CONFIGS=RELEASE'
             seen.add('config')
         elif value == 'BUILD_LTO=0':
-            args[index] = 'BUILD_LTO=1'
+            args[index] = 'BUILD_LTO=' + ('1' if mode == 'lto' else '0')
             seen.add('lto')
         elif value.startswith('OBJROOT='):
             args[index] = f'OBJROOT={output}/{mode}-obj'
@@ -182,7 +208,9 @@ def reference_arguments(native_argv, source, output, mode, ios):
     missing = {'config', 'lto', 'objroot', 'symroot', 'dstroot', 'source'} - seen
     if missing:
         raise SystemExit(f'native make arguments lack expected fields: {sorted(missing)}')
-    args.append(f'LDFLAGS_KERNEL_LTO=-miphoneos-version-min={ios} -Wl,-mllvm,-inline-threshold=100')
+    args = without_owner_instruments(args)
+    if mode == 'lto':
+        args.append(f'LDFLAGS_KERNEL_LTO=-miphoneos-version-min={ios} -Wl,-mllvm,-inline-threshold=100')
     return args
 
 
