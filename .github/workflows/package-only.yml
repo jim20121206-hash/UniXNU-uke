@@ -1,6 +1,6 @@
 name: package-ipados27-only
 
-# Runs only the macOS packaging job using the firmware and signed root-policy
+# Runs only the Ubuntu packaging job using the firmware and signed root-policy
 # artifacts produced by an earlier package-ipados27 run. Artifacts are retained
 # for 7 days. Use this to iterate on packaging without repeating the Linux jobs.
 
@@ -129,7 +129,7 @@ jobs:
           done
           test -n "$LLVM_PREFIX"
           for t in llvm-config clang clang++ lld-link ld.lld lld llvm-lib llvm-rc llvm-objcopy \
-                   llvm-nm llvm-as llvm-ar llvm-ranlib llvm-objdump llvm-strip; do
+                   llvm-nm llvm-size llvm-readelf llvm-as llvm-ar llvm-ranlib llvm-objdump llvm-strip; do
             source_tool="$LLVM_PREFIX/$t"
             if [ ! -x "$source_tool" ]; then source_tool=$(command -v "$t" || true); fi
             if [ -n "$source_tool" ] && [ -x "$source_tool" ]; then
@@ -147,7 +147,7 @@ jobs:
           TianoCompress -h >/dev/null 2>&1 || true
           ok=1
           for t in clang clang++ make git ninja cmake dtc fdtget fdtput mformat mcopy nasm ipsw \
-                   llvm-config llvm-lib llvm-rc llvm-objcopy llvm-nm llvm-as llvm-ar lld-link unifdef \
+                   llvm-config llvm-lib llvm-rc llvm-objcopy llvm-nm llvm-size llvm-readelf llvm-as llvm-ar lld-link unifdef \
                    bison flex TianoCompress gcc g++ python3 openssl unzip zip; do
             command -v "$t" >/dev/null || { echo "missing tool: $t" >&2; ok=0; }
           done
@@ -331,12 +331,22 @@ jobs:
           path = Path("UniXNU/scripts/build-fileset-release-reference.py")
           text = path.read_text()
           marker = "        f'BUILD_LTO={int(options.lto)}','BOUND_CHECKS=0','BUILD_WERROR=0','MAKEJOBS=-j8',"
+          replacement = "        f'BUILD_LTO={int(options.lto)}','BOUND_CHECKS=0','BUILD_WERROR=0','MAKEJOBS=-j8','XNU_KERNEL_CHAINED_FIXUPS=1',"
           if "XNU_KERNEL_CHAINED_FIXUPS=1" not in text:
-              replacement = "        f'BUILD_LTO={int(options.lto)}','BOUND_CHECKS=0','BUILD_WERROR=0','MAKEJOBS=-j8','XNU_KERNEL_CHAINED_FIXUPS=1',"
               if marker not in text:
                   raise SystemExit("fileset reference make arguments not found")
-              path.write_text(text.replace(marker, replacement, 1))
-          print("Linux fileset reference: chained fixups enabled")
+              text = text.replace(marker, replacement, 1)
+          stub_old = 'uke_boot_stage(?:_bind|_unbind)?))"'
+          stub_new = 'uke_boot_stage(?:_bind|_unbind)?|uke_[a-z0-9_]+))"'
+          if stub_new not in text:
+              if stub_old not in text:
+                  raise SystemExit("fileset reference stub pattern not found")
+              text = text.replace(stub_old, stub_new, 1)
+          path.write_text(text)
+          for required in ("XNU_KERNEL_CHAINED_FIXUPS=1", stub_new):
+              if required not in text:
+                  raise SystemExit(f"fileset reference patch missing {required}")
+          print("Linux fileset reference: chained fixups and board hook stubs enabled")
           PY
 
       - name: Fetch the pinned Wi-Fi Linux, FreeBSD and supplicant sources
