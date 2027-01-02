@@ -67,7 +67,7 @@ jobs:
           else
             brew install llvm lld
           fi
-          brew install dtc bison flex openssl@3 cmake ninja unifdef
+          brew install dtc bison flex openssl@3 cmake ninja unifdef blacktop/tap/ipsw
           BREW=$(brew --prefix)
           {
             echo "$BREW/opt/bison/bin"
@@ -80,7 +80,7 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-path
           ok=1
-          for t in clang make git ninja cmake dtc fdtget fdtput bison flex unifdef openssl; do
+          for t in clang make git ninja cmake dtc fdtget fdtput bison flex unifdef openssl ipsw; do
             command -v "$t" >/dev/null || { echo "missing tool: $t" >&2; ok=0; }
           done
           for t in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy llvm-as; do
@@ -168,6 +168,7 @@ jobs:
         run: |
           set -euo pipefail
           ./unixnu defconfig "${{ inputs.defconfig }}" --os 27 -D ../device
+          ./unixnu ipsw fetch --os 27 -D ../device
           TREE=out/uke/ipados-27.0.1-24A446/uke_ipados27/tree
           mkdir -p "$TREE/build/uke"
           cp ../device/build/uke/uke.dtb "$TREE/build/uke/uke.dtb"
