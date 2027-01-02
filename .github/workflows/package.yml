@@ -341,7 +341,10 @@ jobs:
           ipsw version
           LLVM_PREFIX=""
           for candidate in /usr/lib/llvm-*/bin; do
-            if [ -x "$candidate/llvm-config" ] && [ -x "$candidate/clang" ] && [ -x "$candidate/lld-link" ]; then
+            candidate_prefix=$(dirname "$candidate")
+            if [ -x "$candidate/llvm-config" ] && [ -x "$candidate/clang" ] && \
+               [ -f "$candidate_prefix/include/clang-c/Index.h" ] && \
+               [ -e "$candidate_prefix/lib/libclang.so" ]; then
               LLVM_PREFIX=$candidate
             fi
           done
