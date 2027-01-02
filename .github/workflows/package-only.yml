@@ -13,10 +13,10 @@ on:
         required: true
         default: "53114924911"
       runner:
-        description: "macOS runner label"
+        description: "Ubuntu runner label"
         type: choice
-        options: ["macos-26", "macos-latest", "macos-15", "xcode-27", "macos-15-intel"]
-        default: "macos-26"
+        options: ["ubuntu-latest", "ubuntu-24.04", "ubuntu-24.04-arm"]
+        default: "ubuntu-latest"
       init_data:
         description: "Create a fresh first-install Data seed from the IPSW"
         type: boolean
@@ -38,7 +38,7 @@ permissions:
 
 jobs:
   package:
-    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 300
 
     steps:
@@ -95,51 +95,96 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install macOS build tools
+      - name: Install Linux build tools
         run: |
           set -euo pipefail
-          export HOMEBREW_NO_AUTO_UPDATE=1
-          export HOMEBREW_NO_INSTALL_CLEANUP=1
-          export HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
-          if [ "$(uname -m)" = "arm64" ]; then
-            brew install --force-bottle llvm lld glslang shaderc spirv-tools
-          else
-            brew install llvm lld glslang shaderc spirv-tools
-          fi
-          BREW_PACKAGES=(dtc mtools bison flex openssl@3 nasm blacktop/tap/ipsw)
-          if ! command -v cmake >/dev/null 2>&1; then
-            BREW_PACKAGES+=(cmake)
-          fi
-          brew install "${BREW_PACKAGES[@]}"
-          BREW=$(brew --prefix)
-          {
-            echo "$BREW/opt/bison/bin"
-            echo "$BREW/opt/flex/bin"
-            echo "$BREW/opt/llvm/bin"
-            echo "$BREW/opt/lld/bin"
-            echo "$BREW/opt/openssl@3/bin"
-          } >> "$GITHUB_PATH"
-          export PATH="$BREW/opt/bison/bin:$BREW/opt/flex/bin:$PATH"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            build-essential git patch flex bison bzip2 cpio rsync curl wget ca-certificates \
+            pkg-config cmake ninja-build python3 python3-dev python3-pip python3-venv \
+            xz-utils unzip zip libssl-dev zlib1g-dev libbsd-dev uuid-dev openssl \
+            llvm llvm-dev libclang-dev clang lld device-tree-compiler mtools nasm unifdef tcsh \
+            acpica-tools lz4
+          mkdir -p /tmp/ipsw-bin
+          case "$(uname -m)" in
+            x86_64) IPSW_ARCH=linux_x86_64 ;;
+            aarch64|arm64) IPSW_ARCH=linux_arm64 ;;
+            *) echo "unsupported runner architecture: $(uname -m)" >&2; exit 1 ;;
+          esac
+          curl -fsSL -o /tmp/ipsw.tar.gz \
+            "https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_${IPSW_ARCH}.tar.gz"
+          tar -xzf /tmp/ipsw.tar.gz -C /tmp/ipsw-bin
+          IPSW=$(find /tmp/ipsw-bin -type f -name ipsw -print -quit)
+          test -n "$IPSW"
+          sudo install -m 0755 "$IPSW" /usr/local/bin/ipsw
+          ipsw version
+          LLVM_PREFIX=""
+          for candidate in /usr/lib/llvm-*/bin; do
+            if [ -x "$candidate/llvm-config" ] && [ -x "$candidate/clang" ] && [ -x "$candidate/lld-link" ]; then
+              LLVM_PREFIX=$candidate
+            fi
+          done
+          test -n "$LLVM_PREFIX"
+          for t in llvm-config clang clang++ lld-link ld.lld lld llvm-lib llvm-rc llvm-objcopy \
+                   llvm-nm llvm-as llvm-ar llvm-ranlib llvm-objdump llvm-strip; do
+            source_tool="$LLVM_PREFIX/$t"
+            if [ ! -x "$source_tool" ]; then source_tool=$(command -v "$t" || true); fi
+            if [ -n "$source_tool" ] && [ -x "$source_tool" ]; then
+              sudo ln -sf "$source_tool" "/usr/bin/$t"
+            fi
+          done
+          echo "LLVM_CONFIG=$LLVM_PREFIX/llvm-config" >> "$GITHUB_ENV"
+          echo "SYSTEM_LLVM_BIN=$LLVM_PREFIX" >> "$GITHUB_ENV"
           mkdir -p UniXNU/.cache/mesa-tools/bin
-          ln -sf "$BREW/opt/bison/bin/bison" UniXNU/.cache/mesa-tools/bin/bison
-          ln -sf "$BREW/opt/flex/bin/flex" UniXNU/.cache/mesa-tools/bin/flex
-          rustup component add rust-src || true
-          rustup target add aarch64-apple-ios || true
-          rustup toolchain install 1.98.0 --component rust-src 2>/dev/null || \
-            rustup toolchain link 1.98.0 "$(rustc --print sysroot)" || true
+          ln -sf "$(command -v bison)" UniXNU/.cache/mesa-tools/bin/bison
+          ln -sf "$(command -v flex)" UniXNU/.cache/mesa-tools/bin/flex
           make -C uefi-uke/Mu_Basecore/BaseTools/Source/C/Common
           make -C uefi-uke/Mu_Basecore/BaseTools/Source/C/TianoCompress
-          cp uefi-uke/Mu_Basecore/BaseTools/Source/C/bin/TianoCompress "$BREW/bin/TianoCompress"
-          chmod +x "$BREW/bin/TianoCompress"
+          sudo install -m 0755 uefi-uke/Mu_Basecore/BaseTools/Source/C/TianoCompress/TianoCompress /usr/local/bin/TianoCompress
+          TianoCompress -h >/dev/null 2>&1 || true
           ok=1
-          for t in clang xcodebuild make git ninja cmake dtc fdtget fdtput aea compression_tool \
-                   mformat mcopy nasm ipsw glslangValidator glslc spirv-val bison flex cargo rustc TianoCompress openssl; do
-            command -v "$t" >/dev/null || { echo "missing tool: $t"; ok=0; }
-          done
-          for t in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy llvm-as; do
-            [ -f "$BREW/opt/llvm/bin/$t" ] || [ -f "$BREW/opt/lld/bin/$t" ] || { echo "missing tool: $t"; ok=0; }
+          for t in clang clang++ make git ninja cmake dtc fdtget fdtput mformat mcopy nasm ipsw \
+                   llvm-config llvm-lib llvm-rc llvm-objcopy llvm-nm llvm-as llvm-ar lld-link unifdef \
+                   bison flex TianoCompress gcc g++ python3 openssl unzip zip; do
+            command -v "$t" >/dev/null || { echo "missing tool: $t" >&2; ok=0; }
           done
           [ "$ok" = 1 ]
+
+      - name: Prepare the Linux toolchain directory
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /opt/unixnu-linux
+          sudo chown -R "$(id -u):$(id -g)" /opt/unixnu-linux
+
+      - name: Restore the Linux XNU toolchain
+        id: linux-toolchain
+        uses: actions/cache/restore@v4
+        with:
+          path: /opt/unixnu-linux
+          key: unixnu-linux-toolchain-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('UniXNU/scripts/linux/setup-toolchain.py', 'UniXNU/scripts/linux/llvm-xnu-builtin-type.patch', 'device/scripts/setup-ld64-lto.sh') }}
+
+      - name: Install the Linux XNU toolchain and LTO ld64
+        if: steps.linux-toolchain.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          sudo env "PATH=$PATH" "LLVM_CONFIG=$LLVM_CONFIG" python3 UniXNU/scripts/linux/setup-toolchain.py /opt/unixnu-linux -j "$(nproc)"
+          sudo chown -R "$(id -u):$(id -g)" /opt/unixnu-linux
+          bash device/scripts/setup-ld64-lto.sh /opt/unixnu-linux "$PWD/UniXNU"
+
+      - name: Save the Linux XNU toolchain
+        if: steps.linux-toolchain.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /opt/unixnu-linux
+          key: unixnu-linux-toolchain-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('UniXNU/scripts/linux/setup-toolchain.py', 'UniXNU/scripts/linux/llvm-xnu-builtin-type.patch', 'device/scripts/setup-ld64-lto.sh') }}
+
+      - name: Install the Linux xcrun shims
+        run: |
+          set -euo pipefail
+          for t in xcrun plutil codesign; do
+            sudo install -m 0755 "UniXNU/scripts/linux/$t" "/usr/bin/$t"
+          done
+          test -x /usr/bin/xcrun
 
       - name: Install UEFI EDK II Python dependencies
         run: |
@@ -232,6 +277,11 @@ jobs:
             echo "::warning::runtime inputs failed verification; rebuilding runtime from source"
             rm -rf runtime-reuse
             mkdir -p runtime-reuse
+          fi
+          if [ -f runtime-reuse/data.dbr ]; then
+            # Keep the seed with the build output so a later failure artifact is itself reusable.
+            mkdir -p UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/runtime
+            cp runtime-reuse/data.dbr UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/runtime/data.dbr
           fi
 
       - name: Point the translator pin at the public equivalent source commit
@@ -354,6 +404,23 @@ jobs:
           print("release pack: bootimg.ramdisk from board.toml")
           PY
 
+      - name: Reuse explicit runtime inputs without the macOS runtime builder
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("UniXNU/scripts/unixnu/runtime.py")
+          text = path.read_text()
+          if "    explicit_inputs = seed.is_file() and trust and (addon or not want_addon)\n" not in text:
+              old = "    if (not seed.is_file() or not trust or (want_addon and not addon) or spec.get('wifi_tool') or spec.get('bluetooth_tool') or spec.get('appsync') or\n            spec.get('firmware_tools')):\n"
+              new = "    explicit_inputs = seed.is_file() and trust and (addon or not want_addon)\n    if not explicit_inputs and (not seed.is_file() or not trust or (want_addon and not addon) or spec.get('wifi_tool') or spec.get('bluetooth_tool') or spec.get('appsync') or\n            spec.get('firmware_tools')):\n"
+              if old not in text:
+                  raise SystemExit("runtime prepare explicit-input condition not found")
+              path.write_text(text.replace(old, new, 1))
+          print("runtime: explicit seed, addon and trust are reused without the builder")
+          PY
+
       - name: Pre-stage the stock DTB in the resolved build tree
         run: |
           set -euo pipefail
@@ -369,19 +436,21 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           INIT_DATA: ${{ inputs.init_data }}
           UNIXNU_DTB: ${{ github.workspace }}/device/build/uke/uke.dtb
+          UNIXNU_TOOLCHAIN: /opt/unixnu-linux
+          UNIXNU_LTO_LD: /opt/unixnu-linux/ld64-lto/bin/ld
+          LIBLTO: /opt/unixnu-linux/ld64-lto/lib/libLTO.so
         run: |
           set -euo pipefail
-          UEFI="$(cd ../uefi-uke && pwd)"
-          if [ -f ../runtime-reuse/data.dbr ]; then
-            scripts/package.sh --os 27 --uefi "$UEFI" \
-              --data-ramdisk "$(cd ../runtime-reuse && pwd)/data.dbr" \
-              --gpu-addon "$(cd ../runtime-reuse && pwd)/appsync-addon.bin" \
-              --owner-trust-cache "$(cd ../runtime-reuse && pwd)/owner-trust.bundle"
-          elif [ "$INIT_DATA" = "true" ]; then
-            scripts/package.sh --os 27 --uefi "$UEFI" --init-data
-          else
-            scripts/package.sh --os 27 --uefi "$UEFI"
+          if [ ! -f ../runtime-reuse/data.dbr ] || [ ! -f ../runtime-reuse/appsync-addon.bin ] || \
+             [ ! -f ../runtime-reuse/owner-trust.bundle ]; then
+            echo "Linux packaging needs the preserved runtime inputs (data.dbr, appsync-addon.bin, owner-trust.bundle); pass runtime_run_id with a valid package-logs-ipados27 artifact" >&2
+            exit 1
           fi
+          UEFI="$(cd ../uefi-uke && pwd)"
+          scripts/package.sh --os 27 --uefi "$UEFI" \
+            --data-ramdisk "$(cd ../runtime-reuse && pwd)/data.dbr" \
+            --gpu-addon "$(cd ../runtime-reuse && pwd)/appsync-addon.bin" \
+            --owner-trust-cache "$(cd ../runtime-reuse && pwd)/owner-trust.bundle"
 
       - name: Build the paired vendor_boot image
         working-directory: UniXNU
@@ -394,7 +463,7 @@ jobs:
             --stock ../device/stock/vendor_boot.img \
             --ramdisk "$WORK/payload/payload.uefi" \
             -o "$WORK/boot/vendor_boot.img"
-          size=$(stat -f%z "$WORK/boot/vendor_boot.img")
+          size=$(stat -c%s "$WORK/boot/vendor_boot.img")
           echo "vendor_boot.img size=$size (limit 100663296)"
           test "$size" -le 100663296
           ls -lh "$WORK/boot/boot.img" "$WORK/boot/vendor_boot.img" "$WORK/payload/payload.uefi" "$WORK/kernel/kernel.macho"

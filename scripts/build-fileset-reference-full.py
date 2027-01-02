@@ -267,6 +267,7 @@ def main():
     # ld64 must be built with LTO support on Linux; keep it separate from the
     # installed non-LTO toolchain and include its identity in cache validation.
     lto_linker = os.environ.get('UNIXNU_LTO_LD') if os.uname().sysname == 'Linux' and options.lto else None
+    library_path = None
     if lto_linker:
         linker_path = Path(lto_linker).resolve(strict=True)
         inputs['linux_lto_linker'] = {'path': str(linker_path), 'sha256': file_hash(linker_path)}
@@ -297,6 +298,18 @@ def main():
                     for p in source.rglob('*') if p.is_file()}
         (output / 'source-sha256.json').write_text(json.dumps(manifest, indent=2) + '\n')
     args = reference_arguments(native_argv, source, output, mode, ios)
+    if lto_linker:
+        # The Linux toolchain's ld64 is built without LTO support.  Select the
+        # separately built LTO ld64 for this comparison link only.
+        driver = output / 'linux-lto-link.py'
+        driver.write_text(
+            'import os,sys\n'
+            'os.execvp("xcrun", ["xcrun", "clang++", "-nostdlib", '
+            + repr('-fuse-ld=' + str(linker_path)) + ', *sys.argv[1:]])\n'
+        )
+        args.append(f'LD={os.sys.executable} {driver}')
+        if library_path:
+            env['LIBLTO'] = str(library_path)
     (output / f'{mode}-command.json').write_text(json.dumps(args, indent=2) + '\n')
     with (output / f'{mode}-build.log').open('w') as log:
         result = subprocess.run(args, cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT)
