@@ -16,7 +16,7 @@ on:
       runner:
         description: "macOS runner label"
         type: choice
-        options: ["macos-latest", "macos-26", "macos-15", "xcode-27"]
+        options: ["macos-latest", "macos-26", "macos-15"]
         default: "macos-latest"
       defconfig:
         description: "Device defconfig"
