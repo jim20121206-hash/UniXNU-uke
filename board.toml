@@ -100,7 +100,7 @@ archives = [
   "build-native-legacy-display-27.py",
   # Build the comparison reference from this tree's patched XNU source so
   # XnuPrelink matches the stripped Apple kernel against a matching build.
-  "build-fileset-release-reference.py --lto",
+  "build-fileset-release-reference.py --tree . --lto",
 ]
 
 [kernel.embedded_components]
