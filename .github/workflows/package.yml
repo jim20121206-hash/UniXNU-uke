@@ -488,21 +488,21 @@ jobs:
           print("outlined br x23 now routed through _nmb_pac_call_x23")
           PY
 
-      - name: Stub the current board's weak kernel hooks in the comparison reference
+      - name: Install the full-input fileset reference builder
         run: |
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
+          import shutil
 
-          path = Path("UniXNU/scripts/build-fileset-release-reference.py")
-          text = path.read_text()
-          marker = "|sheng_[a-z0-9_]+|uke_[a-z0-9_]+|boot_flight_[a-z0-9_]+"
-          old = "|uke_boot_stage(?:_bind|_unbind)?"
-          if marker not in text:
-              if old not in text:
-                  raise SystemExit("reference stub pattern not found")
-              path.write_text(text.replace(old, old + marker, 1))
-          print("fileset reference stubs current sheng/uke/boot-flight weak hooks")
+          source = Path("device/scripts/build-fileset-reference-full.py")
+          target = Path("UniXNU/scripts/build-fileset-release-reference.py")
+          text = source.read_text()
+          for marker in ("capture_native_make", "sheng_[a-z0-9_]+", "XNU_NATIVE_MAKE_RECORD"):
+              if marker not in text:
+                  raise SystemExit(f"full reference builder lacks {marker}")
+          shutil.copyfile(source, target)
+          print("installed the full-input fileset reference builder")
           PY
 
       - name: Fetch the pinned Wi-Fi Linux, FreeBSD and supplicant sources
@@ -645,4 +645,8 @@ jobs:
             UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/kernel/kernel.failed.json
             UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/tree/build/xnu/fileset-reference/**/lto-build.log
             UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/tree/build/xnu/fileset-reference/**/lto-command.json
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/tree/build/xnu/fileset-reference/**/inputs.json
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/tree/build/xnu/fileset-reference/**/native-stubs.c
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/tree/build/xnu/fileset-reference/native-make-argv.json
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/tree/build/xnu/fileset-reference/native-make-capture.log
             UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/tree/build/xnu/fileset-reference/**/omitted-unavailable-forced-exports.json
