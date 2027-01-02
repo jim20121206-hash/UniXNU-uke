@@ -140,7 +140,7 @@ jobs:
           ln -sf "$(command -v flex)" UniXNU/.cache/mesa-tools/bin/flex
           make -C uefi-uke/Mu_Basecore/BaseTools/Source/C/Common
           make -C uefi-uke/Mu_Basecore/BaseTools/Source/C/TianoCompress
-          sudo install -m 0755 uefi-uke/Mu_Basecore/BaseTools/Source/C/TianoCompress/TianoCompress /usr/local/bin/TianoCompress
+          sudo install -m 0755 uefi-uke/Mu_Basecore/BaseTools/Source/C/bin/TianoCompress /usr/local/bin/TianoCompress
           TianoCompress -h >/dev/null 2>&1 || true
           ok=1
           for t in clang clang++ make git ninja cmake dtc fdtget fdtput mformat mcopy nasm ipsw \
