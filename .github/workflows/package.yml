@@ -488,6 +488,23 @@ jobs:
           print("outlined br x23 now routed through _nmb_pac_call_x23")
           PY
 
+      - name: Stub the current board's weak kernel hooks in the comparison reference
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("UniXNU/scripts/build-fileset-release-reference.py")
+          text = path.read_text()
+          marker = "|sheng_[a-z0-9_]+|uke_[a-z0-9_]+|boot_flight_[a-z0-9_]+"
+          old = "|uke_boot_stage(?:_bind|_unbind)?"
+          if marker not in text:
+              if old not in text:
+                  raise SystemExit("reference stub pattern not found")
+              path.write_text(text.replace(old, old + marker, 1))
+          print("fileset reference stubs current sheng/uke/boot-flight weak hooks")
+          PY
+
       - name: Fetch the pinned Wi-Fi Linux, FreeBSD and supplicant sources
         working-directory: UniXNU
         run: |
@@ -626,3 +643,6 @@ jobs:
             UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/logs
             UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/runtime
             UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/kernel/kernel.failed.json
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/tree/build/xnu/fileset-reference/**/lto-build.log
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/tree/build/xnu/fileset-reference/**/lto-command.json
+            UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/tree/build/xnu/fileset-reference/**/omitted-unavailable-forced-exports.json
