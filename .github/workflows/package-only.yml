@@ -105,7 +105,7 @@ jobs:
           else
             brew install llvm lld glslang shaderc spirv-tools
           fi
-          BREW_PACKAGES=(dtc mtools bison flex openssl@3 blacktop/tap/ipsw)
+          BREW_PACKAGES=(dtc mtools bison flex openssl@3 nasm blacktop/tap/ipsw)
           if ! command -v cmake >/dev/null 2>&1; then
             BREW_PACKAGES+=(cmake)
           fi
@@ -132,13 +132,18 @@ jobs:
           chmod +x "$BREW/bin/TianoCompress"
           ok=1
           for t in clang xcodebuild make git ninja cmake dtc fdtget fdtput aea compression_tool \
-                   mformat mcopy ipsw glslangValidator glslc spirv-val bison flex cargo rustc TianoCompress openssl; do
+                   mformat mcopy nasm ipsw glslangValidator glslc spirv-val bison flex cargo rustc TianoCompress openssl; do
             command -v "$t" >/dev/null || { echo "missing tool: $t"; ok=0; }
           done
           for t in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy llvm-as; do
             [ -f "$BREW/opt/llvm/bin/$t" ] || [ -f "$BREW/opt/lld/bin/$t" ] || { echo "missing tool: $t"; ok=0; }
           done
           [ "$ok" = 1 ]
+
+      - name: Install UEFI EDK II Python dependencies
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check -r uefi-uke/pip-requirements.txt
 
       - name: Check platform seed secret
         env:
