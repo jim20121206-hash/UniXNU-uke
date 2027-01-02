@@ -16,7 +16,7 @@ on:
       runner:
         description: "macOS runner label"
         type: choice
-        options: ["macos-latest", "macos-26", "macos-15"]
+        options: ["macos-latest", "macos-26", "macos-15", "xcode-27"]
         default: "macos-latest"
       defconfig:
         description: "Device defconfig"
@@ -61,10 +61,12 @@ jobs:
           set -euo pipefail
           if [ -d /Applications/Xcode_26.6.app ]; then
             sudo xcode-select -s /Applications/Xcode_26.6.app
+          elif [ -d /Applications/Xcode_27.1.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.1.app
           elif [ -d /Applications/Xcode_26.3.app ]; then
             sudo xcode-select -s /Applications/Xcode_26.3.app
           else
-            echo "No Xcode 26.6 or 26.3 installation found" >&2
+            echo "No Xcode 26.6, 27.1 or 26.3 installation found" >&2
             exit 1
           fi
           xcodebuild -version
