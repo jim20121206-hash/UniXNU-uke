@@ -26,6 +26,11 @@ on:
         type: string
         required: false
         default: ""
+      reference_run_id:
+        description: "Run ID holding the Apple-clang apple-fileset-reference-ipados27 artifact"
+        type: string
+        required: false
+        default: ""
       os:
         description: "OS profile"
         type: choice
@@ -342,11 +347,27 @@ jobs:
               if stub_old not in text:
                   raise SystemExit("fileset reference stub pattern not found")
               text = text.replace(stub_old, stub_new, 1)
+          pinned_marker = "    cache_record = final.with_suffix('.json')\n"
+          pinned_block = (
+              "    pinned = os.environ.get('UNIXNU_PINNED_REFERENCE')\n"
+              "    if pinned:\n"
+              "        pinned = Path(pinned)\n"
+              "        if not pinned.is_file():\n"
+              "            raise SystemExit(f'pinned Apple-clang comparison reference missing: {pinned}')\n"
+              "        final.parent.mkdir(parents=True, exist_ok=True)\n"
+              "        shutil.copyfile(pinned, final)\n"
+              "        print('using pinned Apple-clang comparison reference', pinned, file_hash(final), flush=True)\n"
+              "        return\n"
+          )
+          if "UNIXNU_PINNED_REFERENCE" not in text:
+              if pinned_marker not in text:
+                  raise SystemExit("fileset reference output path not found")
+              text = text.replace(pinned_marker, pinned_marker + pinned_block, 1)
           path.write_text(text)
-          for required in ("XNU_KERNEL_CHAINED_FIXUPS=1", stub_new):
+          for required in ("XNU_KERNEL_CHAINED_FIXUPS=1", stub_new, "UNIXNU_PINNED_REFERENCE"):
               if required not in text:
                   raise SystemExit(f"fileset reference patch missing {required}")
-          print("Linux fileset reference: chained fixups and board hook stubs enabled")
+          print("fileset reference: chained fixups, board hook stubs and pinned Apple-clang reuse enabled")
           PY
 
       - name: Fetch the pinned Wi-Fi Linux, FreeBSD and supplicant sources
@@ -442,6 +463,25 @@ jobs:
           cp device/build/uke/uke.dtb "$TREE/build/uke/uke.dtb"
           test -f "$TREE/build/uke/uke.dtb"
 
+      - name: Download the Apple-clang fileset reference
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REFERENCE_RUN_ID: ${{ inputs.reference_run_id }}
+        run: |
+          set -euo pipefail
+          test -n "$REFERENCE_RUN_ID" || { echo "reference_run_id is required; pass the run ID that produced apple-fileset-reference-ipados27" >&2; exit 1; }
+          rm -rf reference-artifact reference
+          mkdir -p reference-artifact reference
+          gh run download "$REFERENCE_RUN_ID" -n apple-fileset-reference-ipados27 -D reference-artifact
+          REF=$(find reference-artifact -type f -name 'reference.macho' -print -quit)
+          test -n "$REF"
+          install -m 0644 "$REF" reference/reference.macho
+          REFCMD=$(find reference-artifact -type f -name 'lto-command.json' -print -quit)
+          test -n "$REFCMD"
+          grep -q 'XNU_KERNEL_CHAINED_FIXUPS=1' "$REFCMD"
+          sha256sum reference/reference.macho
+
       - name: Package iPadOS 27
         working-directory: device
         env:
@@ -452,6 +492,7 @@ jobs:
           UNIXNU_TOOLCHAIN: /opt/unixnu-linux
           UNIXNU_LTO_LD: /opt/unixnu-linux/ld64-lto/bin/ld
           LIBLTO: /opt/unixnu-linux/ld64-lto/lib/libLTO.so
+          UNIXNU_PINNED_REFERENCE: ${{ github.workspace }}/reference/reference.macho
         run: |
           set -euo pipefail
           if [ ! -f ../runtime-reuse/data.dbr ] || [ ! -f ../runtime-reuse/appsync-addon.bin ] || \
