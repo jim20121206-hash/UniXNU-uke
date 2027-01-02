@@ -322,10 +322,20 @@ def main():
                        result.returncode, build_log, output / f'{mode}-build.log')
     stub_names = sorted(set(re.findall(
         r'^\s+"(_(?:native_[a-z0-9_]+|boot_log_[a-z0-9_]+|boot_cache_input_capture'
-        r'|uke_boot_stage(?:_bind|_unbind)?|sheng_[a-z0-9_]+|uke_[a-z0-9_]+|boot_flight_[a-z0-9_]+))"',
+        r'|uke_boot_stage(?:_bind|_unbind)?|sheng_[a-z0-9_]+|uke_[a-z0-9_]+|boot_flight_[a-z0-9_]+'
+        r'|__ubsan_[a-z0-9_]+|__zone_site_register))"',
         build_log, re.M)))
     if stub_names:
-        (output / 'native-stubs.c').write_text(''.join(f'long {name[1:]};\n' for name in stub_names))
+        stubs = []
+        for name in stub_names:
+            cname = name[1:]
+            if cname.startswith('__ubsan_') or cname == '__zone_site_register':
+                # Instructions in the archives call these runtime functions; a data
+                # symbol would not satisfy the branch relocations.
+                stubs.append(f'void {cname}(void) {{}}\n')
+            else:
+                stubs.append(f'long {cname};\n')
+        (output / 'native-stubs.c').write_text(''.join(stubs))
         iphoneos = subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip()
         subprocess.run(['xcrun', 'clang', '-arch', 'arm64e', '-mkernel', '-isysroot', iphoneos, '-c',
                         '-o', str(output / 'native-stubs.o'), str(output / 'native-stubs.c')], check=True)
