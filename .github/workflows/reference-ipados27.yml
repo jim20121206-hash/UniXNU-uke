@@ -1,0 +1,211 @@
+name: reference-ipados27
+
+# Builds the Apple-clang RELEASE/LTO symbol-bearing comparison kernel used by
+# the iPadOS 27 prelink step. Packaging runs on Ubuntu runners; only this
+# comparison image needs Xcode/Apple clang, because the matcher transfers Apple
+# function identities and the Linux clang code generation pairs poorly.
+
+on:
+  workflow_dispatch:
+    inputs:
+      inputs_run_id:
+        description: "Run ID holding uke-ipados27-inputs and uke-ipados27-policies"
+        type: string
+        required: true
+        default: "53114924911"
+      runner:
+        description: "macOS runner label"
+        type: choice
+        options: ["macos-latest", "macos-26", "macos-15", "xcode-27"]
+        default: "macos-latest"
+      defconfig:
+        description: "Device defconfig"
+        type: string
+        default: "uke_ipados27_defconfig"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: reference-ipados27-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  reference:
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    timeout-minutes: 300
+
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@v4
+        with:
+          path: device
+          submodules: recursive
+
+      - name: Check out UniXNU
+        uses: actions/checkout@v4
+        with:
+          repository: Allenwdk/UniXNU
+          ref: c0d82c0a52884217aca1e56eecf35453675bf2f9
+          path: UniXNU
+          submodules: recursive
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install macOS build tools
+        run: |
+          set -euo pipefail
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          export HOMEBREW_NO_INSTALL_CLEANUP=1
+          export HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+          if [ "$(uname -m)" = "arm64" ]; then
+            brew install --force-bottle llvm lld
+          else
+            brew install llvm lld
+          fi
+          brew install dtc bison flex openssl@3 cmake ninja unifdef
+          BREW=$(brew --prefix)
+          {
+            echo "$BREW/opt/bison/bin"
+            echo "$BREW/opt/flex/bin"
+            echo "$BREW/opt/llvm/bin"
+            echo "$BREW/opt/lld/bin"
+            echo "$BREW/opt/openssl@3/bin"
+          } >> "$GITHUB_PATH"
+          export PATH="$BREW/opt/bison/bin:$BREW/opt/flex/bin:$PATH"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          ok=1
+          for t in clang make git ninja cmake dtc fdtget fdtput bison flex unifdef openssl; do
+            command -v "$t" >/dev/null || { echo "missing tool: $t" >&2; ok=0; }
+          done
+          for t in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy llvm-as; do
+            [ -f "$BREW/opt/llvm/bin/$t" ] || [ -f "$BREW/opt/lld/bin/$t" ] || { echo "missing tool: $t" >&2; ok=0; }
+          done
+          [ "$ok" = 1 ]
+
+      - name: Download firmware inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh run download "${{ inputs.inputs_run_id }}" -n uke-ipados27-inputs -D inputs
+
+      - name: Stage local inputs
+        run: |
+          set -euo pipefail
+          mkdir -p device/.cache/firmware device/build/uke device/stock
+          SSC=$(find inputs -type f -name uke-ssc-oem.bin -print -quit)
+          test -n "$SSC"
+          FW=$(dirname "$(dirname "$SSC")")
+          rsync -a "$FW"/ device/.cache/firmware/
+          DTB=$(find inputs -type f -name uke.dtb -print -quit)
+          VB=$(find inputs -type f -name vendor_boot.img -print -quit)
+          test -n "$DTB"
+          test -n "$VB"
+          cp "$DTB" device/build/uke/uke.dtb
+          cp "$VB" device/stock/vendor_boot.img
+          chmod +x device/scripts/package.sh
+          test -f device/.cache/firmware/uke-ssc-oem-bundle-4.0.4/uke-ssc-oem.bin
+          test -f device/.cache/firmware/uke-video-4.0.4/vpu30_2v.mbn
+
+      - name: Download signed root policies
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh run download "${{ inputs.inputs_run_id }}" -n uke-ipados27-policies -D policies
+
+      - name: Stage signed root policies
+        run: |
+          set -euo pipefail
+          MANIFEST=$(find policies -type f -path '*/OS/manifest.bin' -print -quit)
+          if [ -z "$MANIFEST" ]; then
+            echo "no OS/manifest.bin in the policy artifact" >&2
+            find policies -maxdepth 4 -type f | head -50 >&2
+            exit 1
+          fi
+          POLICY_DIR=$(dirname "$(dirname "$MANIFEST")")
+          echo "policy directory: $POLICY_DIR"
+          mkdir -p device/scripts/policies
+          rm -rf device/scripts/policies/ipados-27.0.1-24A446
+          cp -a "$POLICY_DIR" device/scripts/policies/ipados-27.0.1-24A446
+          for comp in OS SystemOS; do
+            for f in manifest.bin trusted-key.bin verification.json; do
+              test -f "device/scripts/policies/ipados-27.0.1-24A446/$comp/$f"
+            done
+          done
+          cmp device/scripts/policies/ipados-27.0.1-24A446/OS/trusted-key.bin \
+              device/scripts/policies/ipados-27.0.1-24A446/SystemOS/trusted-key.bin
+
+      - name: Install the full-input fileset reference builder
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil
+
+          source = Path("device/scripts/build-fileset-reference-full.py")
+          target = Path("UniXNU/scripts/build-fileset-release-reference.py")
+          text = source.read_text()
+          for marker in ("capture_native_make", "sheng_[a-z0-9_]+", "XNU_NATIVE_MAKE_RECORD"):
+              if marker not in text:
+                  raise SystemExit(f"full reference builder lacks {marker}")
+          shutil.copyfile(source, target)
+          print("installed the full-input fileset reference builder")
+          PY
+
+      - name: Build the native kernel and the Apple-clang comparison reference
+        working-directory: UniXNU
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+        run: |
+          set -euo pipefail
+          ./unixnu defconfig "${{ inputs.defconfig }}" --os 27 -D ../device
+          TREE=out/uke/ipados-27.0.1-24A446/uke_ipados27/tree
+          mkdir -p "$TREE/build/uke"
+          cp ../device/build/uke/uke.dtb "$TREE/build/uke/uke.dtb"
+          ./unixnu build kernel --skip-prelink --os 27 -D ../device -j "$(sysctl -n hw.ncpu)"
+          REF="$TREE/build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf"
+          test -f "$REF"
+          shasum -a 256 "$REF"
+
+      - name: Collect the reference and evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p reference-result
+          REF=$(find UniXNU/out -path '*/tree/build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf' -print -quit)
+          if [ -z "$REF" ]; then
+            echo "reference missing" > reference-result/MISSING.txt
+            exit 0
+          fi
+          cp "$REF" reference-result/reference.macho
+          REFDIR=$(dirname "$REF")
+          OUTDIR=$(find "$REFDIR" -maxdepth 1 -type d -name 'lto-*' | head -1)
+          for name in inputs.json lto-command.json omitted-unavailable-forced-exports.json native-stubs.c; do
+            if [ -n "$OUTDIR" ] && [ -f "$OUTDIR/$name" ]; then cp "$OUTDIR/$name" reference-result/; fi
+          done
+          for name in native-make-argv.json native-make-capture.log; do
+            if [ -f "$REFDIR/$name" ]; then cp "$REFDIR/$name" reference-result/; fi
+          done
+          LOGDIR=$(dirname "$(dirname "$(dirname "$REFDIR")")")/../logs
+          if [ -f "$LOGDIR/logs/archive-18-build-fileset-release-reference.log" ]; then
+            cp "$LOGDIR/logs/archive-18-build-fileset-release-reference.log" reference-result/
+          fi
+          shasum -a 256 reference-result/reference.macho > reference-result/reference.sha256
+
+      - name: Upload the Apple-clang reference
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apple-fileset-reference-ipados27
+          retention-days: 30
+          if-no-files-found: error
+          path: reference-result/

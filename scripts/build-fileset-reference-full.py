@@ -228,6 +228,14 @@ def main():
     build_root = root / 'build/xnu/fileset-reference'
     final = build_root / 'mach.release.bcm2837.unstripped.noctf'
     cache_record = final.with_suffix('.json')
+    if os.environ.get('UNIXNU_PINNED_REFERENCE') == '1':
+        # Packaging on Linux consumes an Apple-clang comparison kernel built
+        # separately on macOS. Its compiler matches Apple's; the Linux clang
+        # produces a worse pairing even when the inputs are identical.
+        if not final.is_file():
+            raise SystemExit(f'pinned Apple-clang fileset reference missing: {final}')
+        print('using pinned Apple-clang fileset reference', final, file_hash(final), flush=True)
+        return
     sdk = root / '.cache/fakeroot'
     target = os.environ.get('UNIXNU_XNU_TARGET', 'ios')
     deployment = target_define(target)
