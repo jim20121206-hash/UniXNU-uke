@@ -275,7 +275,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Allenwdk/UniXNU
-          ref: main
+          ref: c0d82c0a52884217aca1e56eecf35453675bf2f9
           path: UniXNU
           submodules: recursive
 
