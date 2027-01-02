@@ -321,7 +321,6 @@ text_fixups = [
 
 # The signed Metal and Focus Pen Pro addon and its matching owner trust are selected in unixnu.local.toml.
 kernel_args = [
-  "kbd-diag=1",
   # Keep these options in the command line so both XNU and the Metal plugin's kern.bootargs reader see them.
   "diag=0",
   "gpu-trace=0",
