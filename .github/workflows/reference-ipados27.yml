@@ -56,6 +56,20 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Select the Apple toolchain
+        run: |
+          set -euo pipefail
+          if [ -d /Applications/Xcode_26.6.app ]; then
+            sudo xcode-select -s /Applications/Xcode_26.6.app
+          elif [ -d /Applications/Xcode_26.3.app ]; then
+            sudo xcode-select -s /Applications/Xcode_26.3.app
+          else
+            echo "No Xcode 26.6 or 26.3 installation found" >&2
+            exit 1
+          fi
+          xcodebuild -version
+          xcrun clang --version
+
       - name: Install macOS build tools
         run: |
           set -euo pipefail
