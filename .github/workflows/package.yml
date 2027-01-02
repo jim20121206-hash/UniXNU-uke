@@ -34,11 +34,6 @@ on:
         type: string
         required: false
         default: ""
-      reference_run_id:
-        description: "Run ID holding the Apple-clang apple-fileset-reference-ipados27 artifact"
-        type: string
-        required: false
-        default: ""
       rom_url:
         description: "Official Xiaomi Recovery ROM URL"
         type: string
@@ -546,21 +541,21 @@ jobs:
           print("outlined br x23 now routed through _nmb_pac_call_x23")
           PY
 
-      - name: Install the full-input fileset reference builder
+      - name: Configure the Linux fileset reference builder
         run: |
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
-          import shutil
 
-          source = Path("device/scripts/build-fileset-reference-full.py")
-          target = Path("UniXNU/scripts/build-fileset-release-reference.py")
-          text = source.read_text()
-          for marker in ("capture_native_make", "sheng_[a-z0-9_]+", "XNU_NATIVE_MAKE_RECORD"):
+          path = Path("UniXNU/scripts/build-fileset-release-reference.py")
+          text = path.read_text()
+          marker = "        f'BUILD_LTO={int(options.lto)}','BOUND_CHECKS=0','BUILD_WERROR=0','MAKEJOBS=-j8',"
+          if "XNU_KERNEL_CHAINED_FIXUPS=1" not in text:
+              replacement = "        f'BUILD_LTO={int(options.lto)}','BOUND_CHECKS=0','BUILD_WERROR=0','MAKEJOBS=-j8','XNU_KERNEL_CHAINED_FIXUPS=1',"
               if marker not in text:
-                  raise SystemExit(f"full reference builder lacks {marker}")
-          shutil.copyfile(source, target)
-          print("installed the full-input fileset reference builder")
+                  raise SystemExit("fileset reference make arguments not found")
+              path.write_text(text.replace(marker, replacement, 1))
+          print("Linux fileset reference: chained fixups enabled")
           PY
 
       - name: Fetch the pinned Wi-Fi Linux, FreeBSD and supplicant sources
@@ -648,23 +643,6 @@ jobs:
           print("runtime: explicit seed, addon and trust are reused without the builder")
           PY
 
-      - name: Download the Apple-clang fileset reference
-        if: ${{ inputs.reference_run_id != '' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          rm -rf reference-artifact
-          mkdir -p reference-artifact
-          gh run download "${{ inputs.reference_run_id }}" -n apple-fileset-reference-ipados27 -D reference-artifact
-          REF=$(find reference-artifact -type f -name 'reference.macho' -print -quit)
-          test -n "$REF"
-          REFDIR=UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/tree/build/xnu/fileset-reference
-          mkdir -p "$REFDIR"
-          install -m 0644 "$REF" "$REFDIR/mach.release.bcm2837.unstripped.noctf"
-          sha256sum "$REFDIR/mach.release.bcm2837.unstripped.noctf"
-
       - name: Pre-stage the stock DTB in the resolved build tree
         run: |
           set -euo pipefail
@@ -683,11 +661,8 @@ jobs:
           UNIXNU_TOOLCHAIN: /opt/unixnu-linux
           UNIXNU_LTO_LD: /opt/unixnu-linux/ld64-lto/bin/ld
           LIBLTO: /opt/unixnu-linux/ld64-lto/lib/libLTO.so
-          UNIXNU_PINNED_REFERENCE: '1'
         run: |
           set -euo pipefail
-          REF="../UniXNU/out/uke/ipados-27.0.1-24A446/uke_ipados27/tree/build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf"
-          test -f "$REF" || { echo "Apple-clang fileset reference missing; pass reference_run_id with an apple-fileset-reference-ipados27 artifact" >&2; exit 1; }
           if [ ! -f ../runtime-reuse/data.dbr ] || [ ! -f ../runtime-reuse/appsync-addon.bin ] || \
              [ ! -f ../runtime-reuse/owner-trust.bundle ]; then
             echo "Linux packaging needs the preserved runtime inputs (data.dbr, appsync-addon.bin, owner-trust.bundle); pass runtime_run_id with a valid package-logs-ipados27 artifact" >&2
